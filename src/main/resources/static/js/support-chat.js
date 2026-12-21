@@ -6,6 +6,7 @@
     var currentSession = null;
     var currentConversation = null;
     var renderedMessageIds = new Set();
+    var hasConnectedOnce = false;
     var typingTimeout = null;
     var isCurrentlyTyping = false;
     var remoteTypingClearTimer = null;
@@ -78,6 +79,7 @@
         currentSession = null;
         currentConversation = null;
         renderedMessageIds.clear();
+        hasConnectedOnce = false;
         localStorage.removeItem(STORAGE_KEY);
         disconnectWebSocket();
         customerMessages.innerHTML = '';
@@ -141,8 +143,28 @@
         }
     }
 
+    function resyncCurrentRoom(session) {
+        var headers = { 'X-Customer-Token': session.customerToken };
+        Promise.all([
+            fetch('/api/support/conversations/' + encodeURIComponent(session.roomCode), { headers: headers }),
+            fetch('/api/support/conversations/' + encodeURIComponent(session.roomCode) + '/messages', { headers: headers })
+        ]).then(function (responses) {
+            if (!responses[0].ok || !responses[1].ok) {
+                return null;
+            }
+            return Promise.all([responses[0].json(), responses[1].json()]);
+        }).then(function (results) {
+            if (!results || !currentSession || currentSession.roomCode !== session.roomCode) return;
+            updateConversationHeader(results[0]);
+            results[1].forEach(appendMessage);
+        }).catch(function () {
+            // Keep existing messages on transient error
+        });
+    }
+
     function connectWebSocket(session) {
         disconnectWebSocket();
+        hasConnectedOnce = false;
         setWsIndicator('connecting', 'Đang kết nối WebSocket...');
 
         stompClient = new StompJs.Client({
@@ -159,8 +181,14 @@
         });
 
         stompClient.onConnect = function () {
+            var isReconnect = hasConnectedOnce;
+            hasConnectedOnce = true;
             setWsIndicator('online', 'Đã kết nối Realtime');
             hideError(customerChatAlert);
+
+            if (isReconnect) {
+                resyncCurrentRoom(session);
+            }
 
             stompClient.subscribe('/topic/conversations/' + session.roomCode, function (frame) {
                 var msg = JSON.parse(frame.body);

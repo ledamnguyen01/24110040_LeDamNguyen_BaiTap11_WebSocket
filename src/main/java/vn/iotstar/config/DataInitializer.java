@@ -13,10 +13,12 @@ import vn.iotstar.entity.SupportUser;
 import vn.iotstar.repository.ChatConversationRepository;
 import vn.iotstar.repository.ChatMessageRepository;
 import vn.iotstar.repository.SupportUserRepository;
+import vn.iotstar.service.TokenHashUtil;
 
+import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.UUID;
+import java.util.HexFormat;
 
 @Component
 @Profile("!test")
@@ -64,10 +66,11 @@ public class DataInitializer implements CommandLineRunner {
 
     private void seedSampleConversations(SupportUser agent) {
         Instant now = Instant.now();
+        SecureRandom random = new SecureRandom();
 
         ChatConversation waiting = conversationRepository.save(ChatConversation.builder()
                 .roomCode("SUP-1001")
-                .customerToken(UUID.randomUUID().toString().replace("-", ""))
+                .customerToken(generateHashedToken(random))
                 .customerName("Nguyễn Minh Khoa")
                 .customerEmail("khoa.nm@gmail.com")
                 .topic("Đơn hàng & Giao nhận")
@@ -97,7 +100,7 @@ public class DataInitializer implements CommandLineRunner {
 
         ChatConversation active = conversationRepository.save(ChatConversation.builder()
                 .roomCode("SUP-1002")
-                .customerToken(UUID.randomUUID().toString().replace("-", ""))
+                .customerToken(generateHashedToken(random))
                 .customerName("Trần Thảo Vy")
                 .customerEmail("vy.tt@gmail.com")
                 .topic("Bảo hành & Đổi trả")
@@ -133,5 +136,11 @@ public class DataInitializer implements CommandLineRunner {
                 .content("Mình đã tiếp nhận kiểm tra bảo hành cho bạn, bạn gửi giúp mã hóa đơn nhé.")
                 .createdAt(now.minus(25, ChronoUnit.MINUTES))
                 .build());
+    }
+
+    private String generateHashedToken(SecureRandom random) {
+        byte[] bytes = new byte[24];
+        random.nextBytes(bytes);
+        return TokenHashUtil.sha256Hex(HexFormat.of().formatHex(bytes));
     }
 }

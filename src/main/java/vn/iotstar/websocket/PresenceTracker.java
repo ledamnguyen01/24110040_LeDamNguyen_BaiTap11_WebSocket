@@ -4,6 +4,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @Component
 public class PresenceTracker {
@@ -16,10 +17,17 @@ public class PresenceTracker {
             return false;
         }
         sessionToRoom.put(sessionId, roomCode);
-        Set<String> sessions = roomSessions.computeIfAbsent(roomCode, k -> ConcurrentHashMap.newKeySet());
-        boolean wasEmpty = sessions.isEmpty();
-        sessions.add(sessionId);
-        return wasEmpty;
+        AtomicBoolean becameOnline = new AtomicBoolean(false);
+        roomSessions.compute(roomCode, (key, existing) -> {
+            Set<String> set = existing;
+            if (set == null || set.isEmpty()) {
+                set = ConcurrentHashMap.newKeySet();
+                becameOnline.set(true);
+            }
+            set.add(sessionId);
+            return set;
+        });
+        return becameOnline.get();
     }
 
     public String markDisconnectedBySession(String sessionId) {
@@ -30,16 +38,16 @@ public class PresenceTracker {
         if (roomCode == null) {
             return null;
         }
-        Set<String> sessions = roomSessions.get(roomCode);
-        if (sessions == null) {
-            return roomCode;
-        }
-        sessions.remove(sessionId);
-        if (sessions.isEmpty()) {
-            roomSessions.remove(roomCode, sessions);
-            return roomCode;
-        }
-        return null;
+        AtomicBoolean becameOffline = new AtomicBoolean(false);
+        roomSessions.computeIfPresent(roomCode, (key, existing) -> {
+            existing.remove(sessionId);
+            if (existing.isEmpty()) {
+                becameOffline.set(true);
+                return null;
+            }
+            return existing;
+        });
+        return becameOffline.get() ? roomCode : null;
     }
 
     public boolean isOnline(String roomCode) {

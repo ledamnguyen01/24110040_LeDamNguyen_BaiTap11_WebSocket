@@ -11,9 +11,8 @@ import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
 import vn.iotstar.entity.ChatConversation;
 import vn.iotstar.repository.ChatConversationRepository;
+import vn.iotstar.service.TokenHashUtil;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.security.Principal;
 import java.util.Map;
 
@@ -52,30 +51,39 @@ public class WebSocketAuthChannelInterceptor implements ChannelInterceptor {
 
     private void handleConnect(StompHeaderAccessor accessor) {
         Map<String, Object> sessionAttrs = accessor.getSessionAttributes();
-        if (isAuthenticatedAgent(accessor.getUser())) {
+        String roomCode = accessor.getFirstNativeHeader(HEADER_ROOM_CODE);
+        String customerToken = accessor.getFirstNativeHeader(HEADER_CUSTOMER_TOKEN);
+        boolean hasCustomerHeaders = (roomCode != null && !roomCode.isBlank())
+                || (customerToken != null && !customerToken.isBlank());
+
+        if (hasCustomerHeaders) {
+            if (roomCode == null || roomCode.isBlank() || customerToken == null || customerToken.isBlank()) {
+                throw new AccessDeniedException("Thiếu thông tin xác thực phòng chat khách hàng");
+            }
+
+            ChatConversation conv = conversationRepository.findByRoomCode(roomCode.trim())
+                    .orElseThrow(() -> new AccessDeniedException("Phiên hỗ trợ không tồn tại"));
+
+            if (!TokenHashUtil.matchesHashedToken(conv.getCustomerToken(), customerToken)) {
+                throw new AccessDeniedException("Mã xác thực phòng chat không hợp lệ");
+            }
+
             if (sessionAttrs != null) {
-                sessionAttrs.put(ATTR_WS_ROLE, "AGENT");
+                sessionAttrs.put(ATTR_WS_ROLE, "CUSTOMER");
+                sessionAttrs.put(ATTR_CUSTOMER_ROOM, conv.getRoomCode());
             }
             return;
         }
 
-        String roomCode = accessor.getFirstNativeHeader(HEADER_ROOM_CODE);
-        String customerToken = accessor.getFirstNativeHeader(HEADER_CUSTOMER_TOKEN);
-        if (roomCode == null || roomCode.isBlank() || customerToken == null || customerToken.isBlank()) {
-            throw new AccessDeniedException("Thiếu thông tin xác thực phiên WebSocket");
+        if (isAuthenticatedAgent(accessor.getUser())) {
+            if (sessionAttrs != null) {
+                sessionAttrs.put(ATTR_WS_ROLE, "AGENT");
+                sessionAttrs.remove(ATTR_CUSTOMER_ROOM);
+            }
+            return;
         }
 
-        ChatConversation conv = conversationRepository.findByRoomCode(roomCode.trim())
-                .orElseThrow(() -> new AccessDeniedException("Phiên hỗ trợ không tồn tại"));
-
-        if (!constantTimeEquals(conv.getCustomerToken(), customerToken.trim())) {
-            throw new AccessDeniedException("Mã xác thực phòng chat không hợp lệ");
-        }
-
-        if (sessionAttrs != null) {
-            sessionAttrs.put(ATTR_WS_ROLE, "CUSTOMER");
-            sessionAttrs.put(ATTR_CUSTOMER_ROOM, conv.getRoomCode());
-        }
+        throw new AccessDeniedException("Thiếu thông tin xác thực phiên WebSocket");
     }
 
     private void handleSubscribe(StompHeaderAccessor accessor) {
@@ -119,8 +127,9 @@ public class WebSocketAuthChannelInterceptor implements ChannelInterceptor {
         if (destination.startsWith("/app/customer/")) {
             String allowedRoom = getCustomerRoom(accessor);
             if (allowedRoom != null) {
-                String prefix = "/app/customer/" + allowedRoom + "/";
-                if (destination.startsWith(prefix)) {
+                String sendDest = "/app/customer/" + allowedRoom + "/send";
+                String typingDest = "/app/customer/" + allowedRoom + "/typing";
+                if (destination.equals(sendDest) || destination.equals(typingDest)) {
                     return;
                 }
             }
@@ -131,11 +140,11 @@ public class WebSocketAuthChannelInterceptor implements ChannelInterceptor {
     }
 
     private boolean isAgentSession(StompHeaderAccessor accessor) {
-        if (isAuthenticatedAgent(accessor.getUser())) {
-            return true;
-        }
         Map<String, Object> attrs = accessor.getSessionAttributes();
-        return attrs != null && "AGENT".equals(attrs.get(ATTR_WS_ROLE));
+        if (attrs != null && attrs.containsKey(ATTR_WS_ROLE)) {
+            return "AGENT".equals(attrs.get(ATTR_WS_ROLE));
+        }
+        return isAuthenticatedAgent(accessor.getUser());
     }
 
     private boolean isAuthenticatedAgent(Principal principal) {
@@ -151,12 +160,10 @@ public class WebSocketAuthChannelInterceptor implements ChannelInterceptor {
         if (attrs == null) {
             return null;
         }
+        if (!"CUSTOMER".equals(attrs.get(ATTR_WS_ROLE))) {
+            return null;
+        }
         Object room = attrs.get(ATTR_CUSTOMER_ROOM);
         return room instanceof String s ? s : null;
-    }
-
-    private boolean constantTimeEquals(String a, String b) {
-        if (a == null || b == null) return false;
-        return MessageDigest.isEqual(a.getBytes(StandardCharsets.UTF_8), b.getBytes(StandardCharsets.UTF_8));
     }
 }

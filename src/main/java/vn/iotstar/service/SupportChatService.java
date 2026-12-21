@@ -20,8 +20,6 @@ import vn.iotstar.repository.ChatConversationRepository;
 import vn.iotstar.repository.ChatMessageRepository;
 import vn.iotstar.websocket.PresenceTracker;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -51,13 +49,14 @@ public class SupportChatService {
     @Transactional
     public ConversationDto startConversation(StartConversationRequest request) {
         String roomCode = generateUniqueRoomCode();
-        String customerToken = generateCustomerToken();
+        String rawCustomerToken = generateCustomerToken();
+        String hashedCustomerToken = TokenHashUtil.sha256Hex(rawCustomerToken);
         String initialContent = request.getInitialMessage().trim();
         Instant now = Instant.now();
 
         ChatConversation conversation = ChatConversation.builder()
                 .roomCode(roomCode)
-                .customerToken(customerToken)
+                .customerToken(hashedCustomerToken)
                 .customerName(request.getCustomerName().trim())
                 .customerEmail(request.getCustomerEmail().trim().toLowerCase())
                 .topic(request.getTopic().trim())
@@ -90,7 +89,9 @@ public class SupportChatService {
         ConversationDto agentPayload = ConversationDto.forAgent(conversation, false);
         runAfterCommit(() -> messagingTemplate.convertAndSend("/topic/agent/conversations", agentPayload));
 
-        return ConversationDto.forCustomer(conversation, true);
+        ConversationDto customerPayload = ConversationDto.forCustomer(conversation, false);
+        customerPayload.setCustomerToken(rawCustomerToken);
+        return customerPayload;
     }
 
     @Transactional(readOnly = true)
@@ -240,6 +241,11 @@ public class SupportChatService {
         if (conv.getStatus() == ConversationStatus.CLOSED) {
             throw new ConversationClosedException("Phiên hỗ trợ đã đóng, vui lòng chọn Mở lại phiên.");
         }
+        if (conv.getStatus() == ConversationStatus.ACTIVE
+                && conv.getAssignedAgent() != null
+                && conv.getAssignedAgent().getId().equals(agent.getId())) {
+            return ConversationDto.forAgent(conv, presenceTracker.isOnline(conv.getRoomCode()));
+        }
 
         conv.setStatus(ConversationStatus.ACTIVE);
         conv.setAssignedAgent(agent);
@@ -308,6 +314,9 @@ public class SupportChatService {
     @Transactional
     public ConversationDto reopenConversation(String roomCode, SupportUser agent) {
         ChatConversation conv = findRoomOrThrow(roomCode);
+        if (conv.getStatus() == ConversationStatus.ACTIVE) {
+            return ConversationDto.forAgent(conv, presenceTracker.isOnline(conv.getRoomCode()));
+        }
         conv.setStatus(ConversationStatus.ACTIVE);
         conv.setAssignedAgent(agent);
         conv.setUnreadForAgent(0);
@@ -342,7 +351,7 @@ public class SupportChatService {
 
     private ChatConversation loadAndVerifyCustomerRoom(String roomCode, String customerToken) {
         ChatConversation conv = findRoomOrThrow(roomCode);
-        if (customerToken == null || customerToken.isBlank() || !constantTimeEquals(conv.getCustomerToken(), customerToken.trim())) {
+        if (!TokenHashUtil.matchesHashedToken(conv.getCustomerToken(), customerToken)) {
             throw new AccessDeniedException("Bạn không có quyền truy cập phòng hỗ trợ này");
         }
         return conv;
@@ -406,11 +415,6 @@ public class SupportChatService {
                 .replace("\\", "\\\\")
                 .replace("%", "\\%")
                 .replace("_", "\\_");
-    }
-
-    private boolean constantTimeEquals(String a, String b) {
-        if (a == null || b == null) return false;
-        return MessageDigest.isEqual(a.getBytes(StandardCharsets.UTF_8), b.getBytes(StandardCharsets.UTF_8));
     }
 
     private void runAfterCommit(Runnable action) {

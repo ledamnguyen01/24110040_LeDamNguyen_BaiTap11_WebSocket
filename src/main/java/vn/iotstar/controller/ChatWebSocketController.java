@@ -1,6 +1,9 @@
 package vn.iotstar.controller;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.messaging.handler.annotation.DestinationVariable;
+import org.springframework.messaging.handler.annotation.MessageExceptionHandler;
 import org.springframework.messaging.handler.annotation.MessageMapping;
 import org.springframework.messaging.handler.annotation.Payload;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
@@ -11,12 +14,16 @@ import vn.iotstar.dto.ChatSendRequest;
 import vn.iotstar.dto.TypingEventDto;
 import vn.iotstar.entity.SenderType;
 import vn.iotstar.entity.SupportUser;
+import vn.iotstar.exception.ConversationClosedException;
+import vn.iotstar.exception.ResourceNotFoundException;
 import vn.iotstar.service.SupportChatService;
 
 import java.security.Principal;
 
 @Controller
 public class ChatWebSocketController {
+
+    private static final Logger log = LoggerFactory.getLogger(ChatWebSocketController.class);
 
     private final SupportChatService supportChatService;
     private final SimpMessagingTemplate messagingTemplate;
@@ -78,6 +85,11 @@ public class ChatWebSocketController {
                         .typing(typing)
                         .build()
         );
+    }
+
+    @MessageExceptionHandler({ConversationClosedException.class, ResourceNotFoundException.class, IllegalArgumentException.class})
+    public void handleChatBusinessException(RuntimeException ex) {
+        log.debug("Bỏ qua tin nhắn WebSocket không hợp lệ: {}", ex.getMessage());
     }
 
     private SupportUser extractAgent(Principal principal) {

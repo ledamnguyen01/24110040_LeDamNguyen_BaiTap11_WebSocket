@@ -748,6 +748,12 @@ textarea.form-control {
     box-shadow: var(--shadow-sm);
 }
 
+.agent-active-chat {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+}
+
 .empty-state {
     flex: 1;
     display: flex;

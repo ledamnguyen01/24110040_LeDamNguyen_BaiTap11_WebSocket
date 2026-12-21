@@ -12,6 +12,7 @@
     var roomSub = null;
     var typingSub = null;
     var renderedMessageIds = new Set();
+    var hasConnectedOnce = false;
     var typingTimeout = null;
     var isCurrentlyTyping = false;
     var remoteTypingClearTimer = null;
@@ -78,10 +79,23 @@
         agentChatAlert.classList.add('hidden');
     }
 
+    function handleAuthRedirect(res) {
+        if (res && res.status === 401) {
+            window.location.href = '/login';
+            return true;
+        }
+        return false;
+    }
+
     function postAgentAction(url) {
         var headers = {};
         headers[csrfHeader] = csrfToken;
-        return fetch(url, { method: 'POST', headers: headers });
+        return fetch(url, { method: 'POST', headers: headers }).then(function (res) {
+            if (handleAuthRedirect(res)) {
+                throw new Error('Phiên đăng nhập đã hết hạn');
+            }
+            return res;
+        });
     }
 
     function getFilteredConversations() {
@@ -205,7 +219,10 @@
             if (msg.roomCode !== activeRoomCode) return;
             appendMessage(msg);
             if (msg.senderType === 'CUSTOMER') {
-                postAgentAction('/api/agent/conversations/' + encodeURIComponent(roomCode) + '/read');
+                postAgentAction('/api/agent/conversations/' + encodeURIComponent(roomCode) + '/read')
+                    .catch(function () {
+                        // Ignore transient read-ack failure
+                    });
             }
         });
 
@@ -242,11 +259,12 @@
 
         fetch('/api/agent/conversations/' + encodeURIComponent(roomCode) + '/messages')
             .then(function (res) {
+                if (handleAuthRedirect(res)) return null;
                 if (!res.ok) throw new Error('Không thể tải lịch sử tin nhắn');
                 return res.json();
             })
             .then(function (messages) {
-                if (activeRoomCode !== roomCode) return;
+                if (!messages || activeRoomCode !== roomCode) return;
                 messages.forEach(appendMessage);
                 subscribeActiveRoom(roomCode);
                 agentMessageInput.focus();
@@ -259,10 +277,12 @@
     function loadInitialConversations() {
         fetch('/api/agent/conversations')
             .then(function (res) {
+                if (handleAuthRedirect(res)) return null;
                 if (!res.ok) throw new Error('Không thể tải danh sách phiên hỗ trợ');
                 return res.json();
             })
             .then(function (list) {
+                if (!list) return;
                 conversationsMap.clear();
                 list.forEach(function (c) {
                     conversationsMap.set(c.roomCode, c);
@@ -274,6 +294,21 @@
             })
             .catch(function (err) {
                 conversationList.innerHTML = '<div style="padding:18px;color:#b91c1c;font-size:13px;">' + escapeHtml(err.message) + '</div>';
+            });
+    }
+
+    function resyncActiveMessages(roomCode) {
+        fetch('/api/agent/conversations/' + encodeURIComponent(roomCode) + '/messages')
+            .then(function (res) {
+                if (handleAuthRedirect(res) || !res.ok) return null;
+                return res.json();
+            })
+            .then(function (messages) {
+                if (!messages || activeRoomCode !== roomCode) return;
+                messages.forEach(appendMessage);
+            })
+            .catch(function () {
+                // Ignore transient error on reconnect resync
             });
     }
 
@@ -290,7 +325,16 @@
         });
 
         stompClient.onConnect = function () {
+            var isReconnect = hasConnectedOnce;
+            hasConnectedOnce = true;
             setWsIndicator('online', 'Đã kết nối Realtime');
+
+            if (isReconnect) {
+                loadInitialConversations();
+                if (activeRoomCode) {
+                    resyncActiveMessages(activeRoomCode);
+                }
+            }
 
             stompClient.subscribe('/topic/agent/conversations', function (frame) {
                 var conv = JSON.parse(frame.body);

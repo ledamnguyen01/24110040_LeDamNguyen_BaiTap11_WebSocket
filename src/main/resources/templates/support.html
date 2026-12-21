@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hỗ trợ khách hàng trực tuyến - WebSocket</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" th:href="@{/css/app.css}">
+</head>
+<body>
+<header class="topbar">
+    <div class="topbar-inner">
+        <div class="topbar-left">
+            <a th:href="@{/support}" class="topbar-brand">
+                <span class="brand-mark">CS</span>
+                <span>Hỗ trợ Khách hàng</span>
+            </a>
+            <nav class="topbar-nav">
+                <a th:href="@{/support}" class="active">Chat hỗ trợ</a>
+                <a th:href="@{/agent}">Cổng Nhân viên CSKH</a>
+            </nav>
+        </div>
+        <div class="topbar-right">
+            <span class="ws-pill" id="customerWsStatus">
+                <span class="ws-dot" id="customerWsDot"></span>
+                <span id="customerWsLabel">Chưa kết nối</span>
+            </span>
+            <img class="topbar-avatar" src="/images/student-avatar.png" alt="Lê Đàm Nguyên">
+        </div>
+    </div>
+</header>
+
+<main id="startSection" class="center-wrap">
+    <section class="auth-card wide">
+        <h1>Liên hệ hỗ trợ trực tuyến</h1>
+        <p class="auth-subtitle">Nhập thông tin để kết nối trực tiếp với nhân viên CSKH qua WebSocket.</p>
+
+        <div id="startAlert" class="alert alert-error hidden" role="alert"></div>
+
+        <form id="startChatForm">
+            <div class="form-group">
+                <label for="customerName">Họ và tên</label>
+                <input id="customerName" type="text" class="form-control" placeholder="Nguyễn Văn A" required maxlength="100">
+            </div>
+            <div class="form-group">
+                <label for="customerEmail">Email liên hệ</label>
+                <input id="customerEmail" type="email" class="form-control" placeholder="khachhang@gmail.com" required maxlength="120">
+            </div>
+            <div class="form-group">
+                <label for="topic">Chủ đề cần hỗ trợ</label>
+                <select id="topic" class="form-control" required>
+                    <option value="Đơn hàng & Giao nhận">Đơn hàng &amp; Giao nhận</option>
+                    <option value="Bảo hành & Đổi trả">Bảo hành &amp; Đổi trả</option>
+                    <option value="Thanh toán & Hóa đơn">Thanh toán &amp; Hóa đơn</option>
+                    <option value="Tư vấn sản phẩm">Tư vấn sản phẩm</option>
+                    <option value="Khác">Khác</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label for="initialMessage">Nội dung cần hỗ trợ</label>
+                <textarea id="initialMessage" class="form-control" placeholder="Mô tả ngắn vấn đề bạn đang gặp..." required maxlength="1500"></textarea>
+            </div>
+            <button id="btnStartChat" type="submit" class="btn btn-primary btn-full">Bắt đầu chat hỗ trợ</button>
+        </form>
+
+        <div class="auth-footer">
+            <span>Dành cho nhân viên CSKH?</span>
+            <a th:href="@{/agent}">Đăng nhập trang hỗ trợ →</a>
+        </div>
+    </section>
+</main>
+
+<main id="chatSection" class="customer-chat-wrap hidden">
+    <section class="chat-card">
+        <div class="chat-header">
+            <div class="chat-header-info">
+                <h2>
+                    <span id="roomCodeTitle" class="mono">SUP-0000</span>
+                    <span id="roomStatusBadge" class="badge badge-waiting">Đang chờ nhân viên</span>
+                </h2>
+                <div id="roomSubInfo" class="chat-header-sub"></div>
+            </div>
+            <div class="chat-header-actions">
+                <button id="btnNewSession" type="button" class="btn btn-outline btn-sm">Tạo phiên mới</button>
+            </div>
+        </div>
+
+        <div id="customerChatAlert" class="alert alert-error hidden" style="margin:10px 16px 0;" role="alert"></div>
+
+        <div id="customerMessages" class="chat-messages"></div>
+
+        <div id="customerTypingBar" class="typing-bar"></div>
+
+        <form id="customerSendForm" class="chat-input-bar">
+            <input id="customerMessageInput" type="text" class="form-control"
+                   placeholder="Nhập tin nhắn gửi nhân viên hỗ trợ..." maxlength="1500" autocomplete="off">
+            <button id="btnCustomerSend" type="submit" class="btn btn-primary">Gửi</button>
+        </form>
+
+        <div id="customerClosedBanner" class="closed-banner hidden">
+            <span>Phiên hỗ trợ này đã kết thúc. Bạn có thể mở phiên mới nếu cần hỗ trợ thêm.</span>
+            <button id="btnNewSessionClosed" type="button" class="btn btn-primary btn-sm">Mở phiên hỗ trợ mới</button>
+        </div>
+    </section>
+</main>
+
+<footer class="page-footer">
+    Lê Đàm Nguyên · MSSV 24110040 · Spring Boot 3 + WebSocket STOMP
+</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/sockjs-client@1.6.1/dist/sockjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@stomp/stompjs@7.0.0/bundles/stomp.umd.min.js"></script>
+<script th:src="@{/js/support-chat.js}"></script>
+</body>
+</html>

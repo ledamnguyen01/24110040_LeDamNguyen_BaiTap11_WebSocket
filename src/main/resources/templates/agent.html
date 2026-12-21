@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="_csrf" th:content="${_csrf.token}">
+    <meta name="_csrf_header" th:content="${_csrf.headerName}">
+    <title>Bảng điều khiển Nhân viên CSKH - WebSocket</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" th:href="@{/css/app.css}">
+</head>
+<body>
+<header class="topbar">
+    <div class="topbar-inner">
+        <div class="topbar-left">
+            <a th:href="@{/agent}" class="topbar-brand">
+                <span class="brand-mark">CS</span>
+                <span>CSKH Realtime Console</span>
+            </a>
+            <nav class="topbar-nav">
+                <a th:href="@{/agent}" class="active">Hộp thư hỗ trợ</a>
+                <a th:href="@{/support}" target="_blank" rel="noopener">Mở trang Khách hàng</a>
+            </nav>
+        </div>
+        <div class="topbar-right">
+            <span class="ws-pill" id="agentWsStatus">
+                <span class="ws-dot connecting" id="agentWsDot"></span>
+                <span id="agentWsLabel">Đang kết nối...</span>
+            </span>
+            <img class="topbar-avatar"
+                 th:src="${currentAgent != null ? currentAgent.avatarUrl : '/images/student-avatar.png'}"
+                 alt="Avatar nhân viên">
+            <div class="topbar-meta" th:if="${currentAgent != null}">
+                <span class="topbar-name" th:text="${currentAgent.fullName}">Nhân viên CSKH</span>
+                <span class="topbar-email" th:text="${currentAgent.email}">agent@hcmute.edu.vn</span>
+            </div>
+            <form th:action="@{/logout}" method="post" style="margin:0;">
+                <button type="submit" class="btn btn-topbar">Đăng xuất</button>
+            </form>
+        </div>
+    </div>
+</header>
+
+<main class="agent-workspace">
+    <aside class="agent-sidebar">
+        <div class="sidebar-top">
+            <div class="sidebar-title-row">
+                <h2>Phiên hỗ trợ</h2>
+                <span id="totalConvCount" class="badge badge-closed">0 phiên</span>
+            </div>
+            <input id="convSearchInput" type="text" class="form-control" placeholder="Tìm theo tên, email, mã phòng...">
+            <div class="filter-tabs" id="statusFilterTabs">
+                <button type="button" class="filter-tab active" data-status="">Tất cả</button>
+                <button type="button" class="filter-tab" data-status="WAITING">Đang chờ</button>
+                <button type="button" class="filter-tab" data-status="ACTIVE">Đang hỗ trợ</button>
+                <button type="button" class="filter-tab" data-status="CLOSED">Đã đóng</button>
+            </div>
+        </div>
+        <div id="conversationList" class="conv-list">
+            <div style="padding:20px;font-size:13px;color:#64748b;">Đang tải danh sách hội thoại...</div>
+        </div>
+    </aside>
+
+    <section class="agent-chat-panel">
+        <div id="agentEmptyState" class="empty-state">
+            <h3>Chọn một phiên hỗ trợ để bắt đầu</h3>
+            <p>Các tin nhắn mới từ khách hàng sẽ hiển thị theo thời gian thực ngay tại danh sách bên trái.</p>
+        </div>
+
+        <div id="agentActiveChat" class="hidden" style="display:flex;flex-direction:column;height:100%;">
+            <div class="chat-header">
+                <div class="chat-header-info">
+                    <h2>
+                        <span id="activeCustomerName">Khách hàng</span>
+                        <span id="activeRoomCode" class="mono" style="font-size:12.5px;color:#64748b;"></span>
+                        <span id="activeStatusBadge" class="badge badge-waiting">Đang chờ</span>
+                    </h2>
+                    <div id="activeSubInfo" class="chat-header-sub"></div>
+                </div>
+                <div class="chat-header-actions">
+                    <button id="btnAssignConv" type="button" class="btn btn-success btn-sm">Tiếp nhận</button>
+                    <button id="btnCloseConv" type="button" class="btn btn-danger-outline btn-sm">Đóng phiên</button>
+                    <button id="btnReopenConv" type="button" class="btn btn-outline btn-sm hidden">Mở lại phiên</button>
+                </div>
+            </div>
+
+            <div id="agentChatAlert" class="alert alert-error hidden" style="margin:10px 16px 0;" role="alert"></div>
+
+            <div id="agentMessages" class="chat-messages"></div>
+
+            <div id="agentTypingBar" class="typing-bar"></div>
+
+            <div id="agentQuickReplies" class="quick-replies">
+                <button type="button" class="quick-chip" data-text="Xin chào, mình là nhân viên CSKH. Mình kiểm tra thông tin cho bạn ngay nhé!">Chào hỏi</button>
+                <button type="button" class="quick-chip" data-text="Bạn vui lòng cung cấp thêm mã đơn hàng hoặc số điện thoại để mình tra cứu nhanh nhé.">Hỏi mã đơn</button>
+                <button type="button" class="quick-chip" data-text="Cảm ơn bạn đã liên hệ! Bạn cần mình hỗ trợ thêm vấn đề nào nữa không ạ?">Hỏi thêm</button>
+            </div>
+
+            <form id="agentSendForm" class="chat-input-bar no-top-border">
+                <input id="agentMessageInput" type="text" class="form-control"
+                       placeholder="Nhập phản hồi gửi khách hàng..." maxlength="1500" autocomplete="off">
+                <button id="btnAgentSend" type="submit" class="btn btn-primary">Gửi</button>
+            </form>
+
+            <div id="agentClosedBanner" class="closed-banner hidden">
+                <span>Phiên hỗ trợ đang ở trạng thái Đã đóng. Bấm "Mở lại phiên" nếu cần tiếp tục nhắn tin.</span>
+            </div>
+        </div>
+    </section>
+</main>
+
+<footer class="page-footer">
+    Lê Đàm Nguyên · MSSV 24110040 · Spring Boot 3 + WebSocket STOMP
+</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/sockjs-client@1.6.1/dist/sockjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@stomp/stompjs@7.0.0/bundles/stomp.umd.min.js"></script>
+<script th:src="@{/js/agent-chat.js}"></script>
+</body>
+</html>
